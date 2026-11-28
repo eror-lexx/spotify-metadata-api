@@ -10,12 +10,24 @@ module.exports = async (req, res) => {
       });
     }
 
-    const parsed = new URL(url);
+    let parsed;
 
-    if (parsed.hostname !== "open.spotify.com") {
+    try {
+      parsed = new URL(url);
+    } catch {
       return res.status(400).json({
         success: false,
-        error: "Link Spotify tidak valid"
+        error: "URL tidak valid"
+      });
+    }
+
+    if (
+      !["open.spotify.com", "www.open.spotify.com"]
+        .includes(parsed.hostname)
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Link bukan dari Spotify"
       });
     }
 
@@ -26,62 +38,37 @@ module.exports = async (req, res) => {
     if (!match) {
       return res.status(400).json({
         success: false,
-        error: "Link bukan lagu Spotify"
+        error: "Link harus berupa link lagu Spotify"
       });
     }
 
-    const clientId = process.env.SPOTIFY_CLIENT_ID;
-    const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+    const spotifyUrl =
+      `https://open.spotify.com/track/${match[1]}`;
 
-    const credentials = Buffer.from(
-      `${clientId}:${clientSecret}`
-    ).toString("base64");
+    const endpoint =
+      "https://open.spotify.com/oembed?url=" +
+      encodeURIComponent(spotifyUrl);
 
-    const auth = await fetch(
-      "https://accounts.spotify.com/api/token",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Basic ${credentials}`,
-          "Content-Type": "application/x-www-form-urlencoded"
-        },
-        body: "grant_type=client_credentials"
-      }
-    );
-
-    const tokenData = await auth.json();
-
-    if (!auth.ok) {
-      throw new Error("Autentikasi Spotify gagal");
-    }
-
-    const response = await fetch(
-      `https://api.spotify.com/v1/tracks/${match[1]}`,
-      {
-        headers: {
-          Authorization: `Bearer ${tokenData.access_token}`
-        }
-      }
-    );
-
-    const track = await response.json();
+    const response = await fetch(endpoint);
 
     if (!response.ok) {
-      return res.status(response.status).json({
+      return res.status(502).json({
         success: false,
-        error: track.error?.message || "Gagal mengambil lagu"
+        error: "Spotify oEmbed gagal merespons",
+        status: response.status
       });
     }
+
+    const data = await response.json();
 
     return res.status(200).json({
       success: true,
-      title: track.name,
-      artists: track.artists.map(a => a.name),
-      album: track.album.name,
-      duration_ms: track.duration_ms,
-      cover: track.album.images[0]?.url || null,
-      spotify_url: track.external_urls.spotify,
-      track_id: track.id
+      title: data.title,
+      artist: data.provider_name,
+      cover: data.thumbnail_url,
+      spotify_url: spotifyUrl,
+      track_id: match[1],
+      provider: "Spotify oEmbed"
     });
 
   } catch (error) {
