@@ -1,74 +1,101 @@
 
-module.exports = async (req, res) => {
+export default async function handler(req, res) {
   try {
-    const { url } = req.query;
+    const url = req.query.url;
 
     if (!url) {
       return res.status(400).json({
         success: false,
-        error: "Masukkan link Spotify"
+        error: "Masukkan URL Spotify"
       });
     }
 
-    let parsed;
-
-    try {
-      parsed = new URL(url);
-    } catch {
-      return res.status(400).json({
-        success: false,
-        error: "URL tidak valid"
-      });
-    }
+    const parsedUrl = new URL(url);
 
     if (
-      !["open.spotify.com", "www.open.spotify.com"]
-        .includes(parsed.hostname)
+      parsedUrl.hostname !== "open.spotify.com" &&
+      parsedUrl.hostname !== "www.open.spotify.com"
     ) {
       return res.status(400).json({
         success: false,
-        error: "Link bukan dari Spotify"
+        error: "URL Spotify tidak valid"
       });
     }
 
-    const match = parsed.pathname.match(
-      /^\/track\/([a-zA-Z0-9]+)/
-    );
+    const match = parsedUrl.pathname.match(/^\/track\/([a-zA-Z0-9]+)/);
 
     if (!match) {
       return res.status(400).json({
         success: false,
-        error: "Link harus berupa link lagu Spotify"
+        error: "URL harus berupa link lagu Spotify"
       });
     }
 
-    const spotifyUrl =
-      `https://open.spotify.com/track/${match[1]}`;
+    const trackId = match[1];
+    const spotifyUrl = `https://open.spotify.com/track/${trackId}`;
 
-    const endpoint =
-      "https://open.spotify.com/oembed?url=" +
-      encodeURIComponent(spotifyUrl);
+    // Ambil metadata cover dan judul dari oEmbed
+    const oembedResponse = await fetch(
+      `https://open.spotify.com/oembed?url=${encodeURIComponent(spotifyUrl)}`
+    );
 
-    const response = await fetch(endpoint);
-
-    if (!response.ok) {
-      return res.status(502).json({
-        success: false,
-        error: "Spotify oEmbed gagal merespons",
-        status: response.status
-      });
+    if (!oembedResponse.ok) {
+      throw new Error("Gagal mengambil metadata Spotify");
     }
 
-    const data = await response.json();
+    const oembed = await oembedResponse.json();
+
+    // Ambil informasi artis dari halaman embed Spotify
+    const embedResponse = await fetch(
+      `https://open.spotify.com/embed/track/${trackId}`,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0"
+        }
+      }
+    );
+
+    let artist = null;
+
+    if (embedResponse.ok) {
+      const html = await embedResponse.text();
+
+      // Cari nama artis dalam data JSON halaman embed
+      const artistMatch = html.match(
+        /"artists"\s*:\s*\[\s*\{[^}]*"name"\s*:\s*"([^"]+)"/
+      );
+
+      if (artistMatch) {
+        artist = artistMatch[1];
+      }
+
+      // Cadangan: cari nama artis dari deskripsi halaman
+      if (!artist) {
+        const descriptionMatch = html.match(
+          /"description"\s*:\s*"([^"]+)"/
+        );
+
+        if (descriptionMatch) {
+          const description = descriptionMatch[1];
+          const byMatch = description.match(
+            /(?:by|from)\s+(.+?)(?:\s+on Spotify|[.])/i
+          );
+
+          if (byMatch) {
+            artist = byMatch[1];
+          }
+        }
+      }
+    }
 
     return res.status(200).json({
       success: true,
-      title: data.title,
-      artist: data.provider_name,
-      cover: data.thumbnail_url,
+      title: oembed.title,
+      artist: artist,
+      cover: oembed.thumbnail_url,
       spotify_url: spotifyUrl,
-      track_id: match[1],
-      provider: "Spotify oEmbed"
+      track_id: trackId,
+      provider: "Spotify"
     });
 
   } catch (error) {
@@ -77,4 +104,4 @@ module.exports = async (req, res) => {
       error: error.message
     });
   }
-};
+}
